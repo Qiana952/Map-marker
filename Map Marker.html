@@ -1,0 +1,1601 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>互動式地圖與座標標記工具</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Leaflet.js 最新穩定版 CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <!-- 引入 Phosphor Icons 圖示庫 -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Microsoft JhengHei"', '"微軟正黑體"', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 全站與地圖全面指定微軟正黑體 */
+        body, .leaflet-container, .leaflet-popup-content, .leaflet-tooltip {
+            font-family: "Microsoft JhengHei", "微軟正黑體", sans-serif !important;
+        }
+
+        /* 自訂捲軸樣式 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.12), 0 4px 6px -2px rgba(0, 0, 0, 0.06);
+        }
+        .leaflet-popup-content {
+            margin: 12px 14px;
+        }
+
+        /* 自訂標記容器：移除 Leaflet 預設白底邊框 */
+        .custom-div-marker {
+            background: transparent !important;
+            border: none !important;
+        }
+
+        /* 標記視覺動畫與拖曳游標 */
+        .marker-pin-core {
+            cursor: grab;
+            transition: transform 0.15s ease;
+        }
+        .marker-pin-core:active {
+            cursor: grabbing;
+            transform: scale(1.08);
+        }
+
+        /* 名稱標籤可直接在圖標周圍拖曳旋轉 */
+        .orbit-label {
+            cursor: grab;
+            user-select: none;
+            -webkit-user-select: none;
+            transition: box-shadow 0.15s ease, transform 0.1s ease;
+        }
+        .orbit-label:hover {
+            box-shadow: 0 6px 14px -2px rgba(15, 23, 42, 0.22);
+            z-index: 60 !important;
+        }
+        .orbit-label.is-orbiting {
+            cursor: grabbing !important;
+            box-shadow: 0 10px 20px -3px rgba(37, 99, 235, 0.35);
+            z-index: 100 !important;
+        }
+
+        /* 純淨截圖模式：隱藏 Leaflet 內建縮放控制鈕與版權列 */
+        body.screenshot-mode .leaflet-control-zoom,
+        body.screenshot-mode .leaflet-control-attribution {
+            opacity: 0 !important;
+            pointer-events: none !important;
+            transition: opacity 0.25s ease;
+        }
+        .leaflet-control-zoom,
+        .leaflet-control-attribution {
+            transition: opacity 0.25s ease;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen w-screen overflow-hidden flex flex-col md:flex-row">
+
+    <!-- 左側 / 上方控制面板 (恢復清爽簡潔設計) -->
+    <aside id="control-sidebar" class="w-full md:w-[390px] lg:w-[415px] h-[54vh] md:h-full bg-white shadow-xl z-20 flex flex-col border-b md:border-b-0 md:border-r border-slate-200 shrink-0 transition-all duration-300 ease-in-out overflow-hidden">
+        
+        <!-- 標題區塊 -->
+        <header class="px-5 py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-2.5">
+                <i class="ph-fill ph-map-pin-area text-2xl text-blue-200"></i>
+                <div>
+                    <h1 class="text-base font-bold tracking-wide leading-tight">互動式座標標記地圖</h1>
+                    <p class="text-[11px] text-blue-100 opacity-90">Leaflet.js × Google Maps 圖磚</p>
+                </div>
+            </div>
+            <!-- 匯入 / 匯出按鈕群 -->
+            <div class="flex items-center gap-1.5">
+                <label title="匯入 JSON / CSV 檔案" class="p-2 bg-white/15 hover:bg-white/25 rounded-lg text-xs font-medium transition flex items-center gap-1 cursor-pointer">
+                    <i class="ph ph-upload-simple text-base"></i>
+                    <span class="hidden sm:inline">匯入</span>
+                    <input type="file" id="import-file-input" accept=".json,.csv" onchange="importData(event)" class="hidden">
+                </label>
+                <button onclick="exportData('csv')" title="匯出 CSV 檔案" class="p-2 bg-white/15 hover:bg-white/25 rounded-lg text-xs font-medium transition flex items-center gap-1">
+                    <i class="ph ph-file-csv text-base"></i>
+                    <span class="hidden sm:inline">CSV</span>
+                </button>
+                <button onclick="exportData('json')" title="匯出 JSON 檔案" class="p-2 bg-white/15 hover:bg-white/25 rounded-lg text-xs font-medium transition flex items-center gap-1">
+                    <i class="ph ph-file-code text-base"></i>
+                    <span class="hidden sm:inline">JSON</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- 輸入 / 編輯表單區塊 -->
+        <div class="p-4 border-b border-slate-200 bg-slate-50/80 overflow-y-auto max-h-[64%] md:max-h-none shrink-0">
+            <!-- 編輯模式提示橫幅 -->
+            <div id="edit-mode-banner" class="hidden mb-3 px-3 py-2 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between">
+                <div class="flex items-center gap-1.5 text-amber-800 text-xs font-bold">
+                    <i class="ph-fill ph-pencil-simple-line text-base text-amber-600"></i>
+                    <span>正在編輯地標樣式與內容</span>
+                </div>
+                <button type="button" onclick="cancelEditMode()" class="text-xs text-amber-700 hover:text-amber-900 underline font-medium">
+                    取消編輯
+                </button>
+            </div>
+
+            <form id="marker-form" class="space-y-3" onsubmit="handleFormSubmit(event)">
+                <input type="hidden" id="editing-place-id" value="">
+
+                <!-- 名稱與座標輸入 -->
+                <div class="grid grid-cols-1 gap-2.5">
+                    <div>
+                        <label for="place-name" class="block text-xs font-bold text-slate-700 mb-1">
+                            名稱為：
+                        </label>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                                <i class="ph ph-tag text-base"></i>
+                            </div>
+                            <input type="text" id="place-name" oninput="livePreviewEditingMarker()" placeholder="例如：台北 101" 
+                                class="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-sm" required>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="place-coords" class="block text-xs font-bold text-slate-700">
+                                座標為：
+                            </label>
+                            <span class="text-[11px] text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full font-medium flex items-center gap-1">
+                                <i class="ph-fill ph-cursor-click"></i> 點擊地圖帶入 / 拖曳標示
+                            </span>
+                        </div>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                                <i class="ph ph-crosshair text-base"></i>
+                            </div>
+                            <input type="text" id="place-coords" placeholder="緯度, 經度 (如: 25.033964, 121.564468)" 
+                                class="w-full pl-9 pr-8 py-1.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-sm" required>
+                            <button type="button" onclick="clearCoordInput()" title="清除輸入" class="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600">
+                                <i class="ph-fill ph-x-circle"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 視覺樣式自訂區：僅保留顏色、圖示、字號 -->
+                <div class="bg-white p-3 rounded-xl border border-slate-200/90 space-y-2.5 shadow-sm">
+                    <!-- 1. 標示顏色選擇 -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <span class="text-xs font-bold text-slate-700">標示顏色：</span>
+                            <span id="selected-color-label" class="text-[11px] text-slate-500 font-medium">#E11D48 (經典紅)</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-1.5 flex-wrap" id="color-swatches">
+                            <!-- 由 JS 動態生成精選色票 + 自訂取色器 -->
+                        </div>
+                    </div>
+
+                    <!-- 2. 圖示 (Icon) 選擇 -->
+                    <div>
+                        <span class="block text-xs font-bold text-slate-700 mb-1.5">標示圖示：</span>
+                        <div class="grid grid-cols-5 sm:grid-cols-9 gap-1.5" id="icon-selector">
+                            <!-- 由 JS 動態生成圖示按鈕 -->
+                        </div>
+                    </div>
+
+                    <!-- 3. 文字字號選擇 -->
+                    <div class="flex items-center justify-between pt-0.5">
+                        <span class="text-xs font-bold text-slate-700">字體大小：</span>
+                        <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg" id="font-size-selector">
+                            <!-- 由 JS 動態生成字級選項 -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 錯誤 / 狀態訊息提示框 -->
+                <div id="feedback-msg" class="hidden text-xs px-3 py-2 rounded-lg font-medium flex items-center gap-1.5"></div>
+
+                <!-- 送出按鈕 -->
+                <div class="flex gap-2">
+                    <button type="submit" id="submit-btn"
+                        class="flex-1 py-2 px-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold rounded-xl shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-2 text-sm">
+                        <i class="ph-bold ph-map-pin-plus text-lg"></i>
+                        <span id="submit-btn-text">新增標記 / 定位</span>
+                    </button>
+                    <button type="button" id="cancel-edit-btn" onclick="cancelEditMode()"
+                        class="hidden py-2 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl transition text-sm">
+                        取消
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- 已新增地標清單區塊 -->
+        <div class="flex-1 flex flex-col min-h-0 bg-white">
+            <div class="px-5 py-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2">
+                    <h2 class="text-xs font-bold text-slate-700">已新增地標清單</h2>
+                    <span id="marker-count" class="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-0.5 rounded-full">0</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="resetToDefaults()" title="還原預設範例" class="text-xs text-slate-500 hover:text-blue-600 transition flex items-center gap-1">
+                        <i class="ph ph-arrow-counter-clockwise"></i> 範例
+                    </button>
+                    <span class="text-slate-300">|</span>
+                    <button onclick="confirmClearAll()" class="text-xs text-rose-500 hover:text-rose-700 font-medium transition flex items-center gap-1">
+                        <i class="ph ph-trash"></i> 清空全部
+                    </button>
+                </div>
+            </div>
+
+            <!-- 清空確認提示條 -->
+            <div id="clear-confirm-bar" class="hidden bg-rose-50 border-b border-rose-200 px-5 py-2 flex items-center justify-between shrink-0">
+                <span class="text-xs text-rose-700 font-medium">確定要刪除所有地標嗎？</span>
+                <div class="flex items-center gap-2">
+                    <button onclick="executeClearAll()" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition">確定清空</button>
+                    <button onclick="cancelClearAll()" class="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-600 text-xs font-medium rounded-lg transition">取消</button>
+                </div>
+            </div>
+
+            <!-- 地標列表容器 -->
+            <div id="marker-list" class="flex-1 overflow-y-auto p-3 space-y-2">
+                <!-- 動態生成地標卡片 -->
+            </div>
+        </div>
+    </aside>
+
+    <!-- 右側 / 下方互動地圖區域 -->
+    <main id="map-container" class="flex-1 h-[46vh] md:h-full relative z-10 transition-all duration-300 ease-in-out">
+        <div id="map" class="w-full h-full"></div>
+
+        <!-- 截圖模式專用：極簡半透明懸浮還原膠囊按鈕 (平時自動淡化，滑鼠移過清晰顯示) -->
+        <button id="restore-ui-btn" onclick="toggleScreenshotMode(false)" title="還原所有控制面板 (快捷鍵 Esc)"
+            class="hidden fixed bottom-5 right-5 z-[1100] bg-slate-900/45 hover:bg-slate-900/90 backdrop-blur-md text-white/85 hover:text-white px-3.5 py-2 rounded-full shadow-lg border border-white/20 text-xs font-bold transition-all duration-200 flex items-center gap-1.5 opacity-65 hover:opacity-100">
+            <i class="ph-bold ph-arrows-in-simple text-sm"></i>
+            <span>展開控制面板 (Esc)</span>
+        </button>
+
+        <!-- 懸浮地圖工具列：截圖收合介面 + 一鍵防重疊排布 + Google Maps 圖層切換 -->
+        <div id="map-top-toolbar" class="absolute top-4 right-4 z-[1000] flex flex-col sm:flex-row items-end sm:items-center gap-2 transition-all duration-200">
+            <!-- 一鍵收合所有功能 / 純淨截圖模式按鈕 -->
+            <button onclick="toggleScreenshotMode(true)" title="收合所有介面以截取乾淨地圖 (快捷鍵 H)"
+                class="bg-slate-800 hover:bg-slate-900 active:bg-black text-white px-3.5 py-2 rounded-xl shadow-lg border border-slate-700/60 text-xs font-bold transition flex items-center gap-1.5">
+                <i class="ph-bold ph-camera text-sm text-amber-300"></i>
+                <span>純淨截圖模式</span>
+            </button>
+
+            <!-- 一鍵自動避開重疊標籤按鈕 -->
+            <button onclick="autoResolveOverlaps(true)" title="自動將互相重疊的名稱標籤繞著各自圖標旋轉至最佳空位"
+                class="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-3.5 py-2 rounded-xl shadow-lg border border-emerald-500/40 text-xs font-bold transition flex items-center gap-1.5">
+                <i class="ph-bold ph-arrows-out-cardinal text-sm"></i>
+                <span>自動避開重疊標籤</span>
+            </button>
+
+            <!-- 地圖圖層切換器 -->
+            <div class="bg-white/95 backdrop-blur-md p-1.5 rounded-xl shadow-lg border border-slate-200/80 flex flex-wrap gap-1">
+                <button onclick="switchLayer('m')" id="btn-layer-m" class="layer-btn px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 bg-blue-600 text-white shadow-sm">
+                    <i class="ph-fill ph-road-horizon"></i> 街道圖
+                </button>
+                <button onclick="switchLayer('s')" id="btn-layer-s" class="layer-btn px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-slate-600 hover:bg-slate-100">
+                    <i class="ph-fill ph-planet"></i> 衛星圖
+                </button>
+                <button onclick="switchLayer('y')" id="btn-layer-y" class="layer-btn px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-slate-600 hover:bg-slate-100">
+                    <i class="ph-fill ph-stack"></i> 混合圖
+                </button>
+                <button onclick="switchLayer('p')" id="btn-layer-p" class="layer-btn px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-slate-600 hover:bg-slate-100">
+                    <i class="ph-fill ph-mountains"></i> 地形圖
+                </button>
+            </div>
+        </div>
+
+        <!-- 左下角操作提示膠囊 -->
+        <div id="map-bottom-hint" class="hidden sm:flex absolute bottom-6 left-4 z-[1000] bg-slate-900/85 backdrop-blur-sm text-white px-3.5 py-2 rounded-full text-xs items-center gap-2 shadow-lg pointer-events-none transition-opacity duration-200">
+            <i class="ph-fill ph-arrows-clockwise text-amber-400 text-base"></i>
+            <span>提示：直接按住「名稱標籤」可繞著圖標 360° 旋轉調整位置，避免互相重疊</span>
+        </div>
+    </main>
+
+    <!-- 引入 Leaflet.js 最新穩定版 JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        // ==========================================
+        // 1. 全域變數、樣式選項與預設資料設定
+        // ==========================================
+        const STORAGE_KEY = 'leaflet_gmaps_bookmarks_v3';
+
+        // 精選色票設定
+        const COLOR_PRESETS = [
+            { name: '經典紅', hex: '#E11D48' },
+            { name: '寶石藍', hex: '#2563EB' },
+            { name: '翡翠綠', hex: '#059669' },
+            { name: '琥珀橘', hex: '#D97706' },
+            { name: '紫羅蘭', hex: '#7C3AED' },
+            { name: '玫瑰粉', hex: '#DB2777' },
+            { name: '青瓷藍', hex: '#0891B2' },
+            { name: '深邃黑', hex: '#1E293B' }
+        ];
+
+        // 精選圖示設定
+        const ICON_PRESETS = [
+            {
+                id: 'pin',
+                label: '圖釘',
+                svg: '<path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/>'
+            },
+            {
+                id: 'star',
+                label: '星號',
+                svg: '<path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/>'
+            },
+            {
+                id: 'heart',
+                label: '愛心',
+                svg: '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>'
+            },
+            {
+                id: 'flag',
+                label: '旗幟',
+                svg: '<path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"/>'
+            },
+            {
+                id: 'building',
+                label: '建築',
+                svg: '<path d="M15 11V5l-3-3-3 3v2H3v14h18V11h-6zm-8 8H5v-2h2v2zm0-4H5v-2h2v2zm0-4H5V9h2v2zm6 8h-2v-2h2v2zm0-4h-2v-2h2v2zm0-4h-2V9h2v2zm0-4h-2V5h2v2zm6 12h-2v-2h2v2zm0-4h-2v-2h2v2z"/>'
+            },
+            {
+                id: 'utensils',
+                label: '餐飲',
+                svg: '<path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z"/>'
+            },
+            {
+                id: 'camera',
+                label: '景點',
+                svg: '<path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>'
+            },
+            {
+                id: 'parking',
+                label: '停車',
+                svg: '<path d="M13 3H6v18h4v-6h3c3.31 0 6-2.69 6-6s-2.69-6-6-6zm.2 8H10V7h3.2c1.1 0 2 .9 2 2s-.9 2-2 2z"/>'
+            },
+            {
+                id: 'warning',
+                label: '注意',
+                svg: '<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>'
+            }
+        ];
+
+        // 字號選項設定
+        const FONT_SIZE_PRESETS = [
+            { label: '小', size: 12 },
+            { label: '中', size: 14 },
+            { label: '大', size: 16 },
+            { label: '特大', size: 20 }
+        ];
+
+        // 預設台灣範例地標 (包含鄰近範例方便展示防重疊效果)
+        const DEFAULT_PLACES = [
+            {
+                id: 'default-1',
+                name: '台北 101',
+                lat: 25.033964,
+                lng: 121.564468,
+                color: '#E11D48',
+                icon: 'building',
+                fontSize: 14,
+                labelAngle: 90,   // 90度 = 正下方
+                labelRadius: 34
+            },
+            {
+                id: 'default-2',
+                name: '信義微風南山',
+                lat: 25.034450,
+                lng: 121.566350,
+                color: '#2563EB',
+                icon: 'utensils',
+                fontSize: 14,
+                labelAngle: 330,  // 右上方，與台北101自然錯開
+                labelRadius: 36
+            },
+            {
+                id: 'default-3',
+                name: '象山親山步道',
+                lat: 25.027310,
+                lng: 121.570820,
+                color: '#059669',
+                icon: 'camera',
+                fontSize: 14,
+                labelAngle: 90,
+                labelRadius: 34
+            }
+        ];
+
+        // 目前表單選擇的樣式狀態
+        let currentStyle = {
+            color: '#E11D48',
+            icon: 'pin',
+            fontSize: 14
+        };
+
+        let map;
+        let currentTileLayer;
+        let tempPreviewMarker = null;
+        let places = [];
+        let leafletMarkers = {}; // id -> L.Marker
+        let isOrbitDragging = false; // 防止拖曳標籤時觸發地圖點擊
+        let isScreenshotMode = false; // 純淨截圖模式狀態
+
+        // Google Maps 公開圖磚圖層定義
+        const GOOGLE_LAYERS = {
+            m: 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=zh-TW',
+            s: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}&hl=zh-TW',
+            y: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=zh-TW',
+            p: 'https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=zh-TW'
+        };
+
+        // ==========================================
+        // 2. 初始化樣式選擇器與地圖引擎
+        // ==========================================
+        window.onload = function() {
+            initStyleControls();
+            initMap();
+            loadPlacesFromStorage();
+            renderAllMarkers();
+            renderPlacesList();
+            initKeyboardShortcuts();
+            // 載入後自動執行一次防重疊檢測（不跳出提示訊息）
+            setTimeout(() => autoResolveOverlaps(false), 250);
+        };
+
+        // 鍵盤快捷鍵支援：Esc 退出截圖模式，H 鍵快速切換純淨截圖模式（輸入框聚焦時不觸發）
+        function initKeyboardShortcuts() {
+            document.addEventListener('keydown', function(e) {
+                const tag = document.activeElement?.tagName?.toLowerCase();
+                const isTyping = tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable;
+
+                if (e.key === 'Escape' && isScreenshotMode) {
+                    e.preventDefault();
+                    toggleScreenshotMode(false);
+                } else if ((e.key === 'h' || e.key === 'H') && !isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    e.preventDefault();
+                    toggleScreenshotMode(!isScreenshotMode);
+                }
+            });
+        }
+
+        // 一鍵收合 / 展開所有功能介面（純淨截圖模式）
+        function toggleScreenshotMode(enable) {
+            isScreenshotMode = typeof enable === 'boolean' ? enable : !isScreenshotMode;
+
+            const sidebar = document.getElementById('control-sidebar');
+            const mapContainer = document.getElementById('map-container');
+            const topToolbar = document.getElementById('map-top-toolbar');
+            const bottomHint = document.getElementById('map-bottom-hint');
+            const restoreBtn = document.getElementById('restore-ui-btn');
+
+            if (isScreenshotMode) {
+                document.body.classList.add('screenshot-mode');
+
+                // 收合側邊欄並讓地圖滿版
+                sidebar.classList.add('hidden');
+                mapContainer.classList.remove('h-[46vh]');
+                mapContainer.classList.add('h-full', 'w-full');
+
+                // 隱藏懸浮工具列與提示膠囊
+                topToolbar.classList.add('hidden');
+                if (bottomHint) {
+                    bottomHint.classList.remove('sm:flex');
+                    bottomHint.classList.add('hidden');
+                }
+
+                // 關閉彈出視窗與點擊預覽點，確保畫面零雜訊
+                map.closePopup();
+                if (tempPreviewMarker) {
+                    map.removeLayer(tempPreviewMarker);
+                    tempPreviewMarker = null;
+                }
+
+                // 顯示極簡還原膠囊按鈕
+                restoreBtn.classList.remove('hidden');
+            } else {
+                document.body.classList.remove('screenshot-mode');
+
+                // 恢復側邊欄與地圖原有高度配置
+                sidebar.classList.remove('hidden');
+                mapContainer.classList.remove('w-full');
+                mapContainer.classList.add('h-[46vh]');
+
+                // 恢復懸浮工具列與提示膠囊
+                topToolbar.classList.remove('hidden');
+                if (bottomHint) {
+                    bottomHint.classList.add('sm:flex');
+                }
+
+                // 隱藏還原膠囊按鈕
+                restoreBtn.classList.add('hidden');
+            }
+
+            // 立即及過渡動畫完成後重新計算 Leaflet 地圖尺寸，避免灰邊或圖磚未填滿
+            map.invalidateSize({ animate: false });
+            setTimeout(() => {
+                map.invalidateSize({ animate: false });
+            }, 320);
+        }
+
+        function initStyleControls() {
+            // 1. 渲染色票與自訂取色器
+            const swatchContainer = document.getElementById('color-swatches');
+            let swatchHtml = COLOR_PRESETS.map(c => `
+                <button type="button" onclick="selectColor('${c.hex}', '${c.name}')" 
+                    data-color="${c.hex}"
+                    title="${c.name}"
+                    class="color-swatch-btn w-6 h-6 rounded-full border-2 border-white shadow-sm transition-transform hover:scale-110 focus:outline-none"
+                    style="background-color: ${c.hex};">
+                </button>
+            `).join('');
+
+            swatchHtml += `
+                <label title="自訂任意顏色" class="relative w-6 h-6 rounded-full border border-slate-300 bg-gradient-to-tr from-rose-500 via-emerald-400 to-blue-500 shadow-sm cursor-pointer hover:scale-110 transition-transform flex items-center justify-center overflow-hidden">
+                    <input type="color" id="custom-color-picker" value="#E11D48" oninput="selectColor(this.value, '自訂色')" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                    <i class="ph-bold ph-eyedropper text-white text-[11px] drop-shadow"></i>
+                </label>
+            `;
+            swatchContainer.innerHTML = swatchHtml;
+
+            // 2. 渲染圖示按鈕
+            const iconContainer = document.getElementById('icon-selector');
+            iconContainer.innerHTML = ICON_PRESETS.map(item => `
+                <button type="button" onclick="selectIcon('${item.id}')" 
+                    data-icon="${item.id}"
+                    title="${item.label}"
+                    class="icon-select-btn flex flex-col items-center justify-center p-1.5 rounded-lg border transition bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100">
+                    <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">${item.svg}</svg>
+                    <span class="text-[10px] mt-0.5 leading-none">${item.label}</span>
+                </button>
+            `).join('');
+
+            // 3. 渲染字號按鈕
+            const fontContainer = document.getElementById('font-size-selector');
+            fontContainer.innerHTML = FONT_SIZE_PRESETS.map(f => `
+                <button type="button" onclick="selectFontSize(${f.size})" 
+                    data-fontsize="${f.size}"
+                    class="fontsize-select-btn px-2.5 py-1 rounded-md text-xs font-bold transition text-slate-600 hover:text-slate-900">
+                    ${f.label} <span class="text-[10px] opacity-75">(${f.size})</span>
+                </button>
+            `).join('');
+
+            updateStyleControlsUI();
+        }
+
+        function selectColor(hex, labelName = '') {
+            currentStyle.color = hex.toUpperCase();
+            const picker = document.getElementById('custom-color-picker');
+            if (picker) picker.value = currentStyle.color;
+
+            const preset = COLOR_PRESETS.find(c => c.hex.toUpperCase() === currentStyle.color);
+            const displayLabel = labelName || (preset ? preset.name : '自訂色');
+            document.getElementById('selected-color-label').textContent = `${currentStyle.color} (${displayLabel})`;
+            
+            updateStyleControlsUI();
+            livePreviewEditingMarker();
+        }
+
+        function selectIcon(iconId) {
+            currentStyle.icon = iconId;
+            updateStyleControlsUI();
+            livePreviewEditingMarker();
+        }
+
+        function selectFontSize(size) {
+            currentStyle.fontSize = Number(size);
+            updateStyleControlsUI();
+            livePreviewEditingMarker();
+        }
+
+        function updateStyleControlsUI() {
+            document.querySelectorAll('.color-swatch-btn').forEach(btn => {
+                if (btn.dataset.color.toUpperCase() === currentStyle.color.toUpperCase()) {
+                    btn.classList.add('ring-2', 'ring-offset-1', 'ring-slate-800', 'scale-110');
+                } else {
+                    btn.classList.remove('ring-2', 'ring-offset-1', 'ring-slate-800', 'scale-110');
+                }
+            });
+
+            document.querySelectorAll('.icon-select-btn').forEach(btn => {
+                if (btn.dataset.icon === currentStyle.icon) {
+                    btn.classList.remove('bg-slate-50', 'text-slate-600', 'border-slate-200');
+                    btn.classList.add('bg-blue-50', 'text-blue-600', 'border-blue-500', 'ring-1', 'ring-blue-500');
+                } else {
+                    btn.classList.remove('bg-blue-50', 'text-blue-600', 'border-blue-500', 'ring-1', 'ring-blue-500');
+                    btn.classList.add('bg-slate-50', 'text-slate-600', 'border-slate-200');
+                }
+            });
+
+            document.querySelectorAll('.fontsize-select-btn').forEach(btn => {
+                if (Number(btn.dataset.fontsize) === currentStyle.fontSize) {
+                    btn.classList.add('bg-white', 'text-blue-600', 'shadow-sm');
+                    btn.classList.remove('text-slate-600');
+                } else {
+                    btn.classList.remove('bg-white', 'text-blue-600', 'shadow-sm');
+                    btn.classList.add('text-slate-600');
+                }
+            });
+        }
+
+        function livePreviewEditingMarker() {
+            const editingId = document.getElementById('editing-place-id').value;
+            if (!editingId) return;
+            const place = places.find(p => p.id === editingId);
+            if (!place) return;
+
+            const previewPlace = {
+                ...place,
+                name: document.getElementById('place-name').value.trim() || place.name,
+                color: currentStyle.color,
+                icon: currentStyle.icon,
+                fontSize: currentStyle.fontSize
+            };
+            createLeafletMarker(previewPlace);
+        }
+
+        function initMap() {
+            map = L.map('map', {
+                center: [25.033964, 121.564468],
+                zoom: 15,
+                zoomControl: true
+            });
+
+            currentTileLayer = L.tileLayer(GOOGLE_LAYERS.m, {
+                maxZoom: 20,
+                attribution: '&copy; Google Maps | Leaflet.js'
+            }).addTo(map);
+
+            // 點擊地圖空白處擷取座標
+            map.on('click', function(e) {
+                if (isOrbitDragging || isScreenshotMode) return;
+                const lat = e.latlng.lat.toFixed(6);
+                const lng = e.latlng.lng.toFixed(6);
+                
+                const coordInput = document.getElementById('place-coords');
+                coordInput.value = `${lat}, ${lng}`;
+                
+                coordInput.classList.add('ring-2', 'ring-emerald-400', 'bg-emerald-50/40');
+                setTimeout(() => {
+                    coordInput.classList.remove('ring-2', 'ring-emerald-400', 'bg-emerald-50/40');
+                }, 600);
+
+                showTempPreviewPin(e.latlng.lat, e.latlng.lng);
+                showFeedback(`已擷取地圖座標，請輸入名稱後按下新增。`, 'info');
+                
+                if (!document.getElementById('place-name').value.trim()) {
+                    document.getElementById('place-name').focus();
+                }
+            });
+        }
+
+        function switchLayer(type) {
+            if (!GOOGLE_LAYERS[type]) return;
+            if (currentTileLayer) map.removeLayer(currentTileLayer);
+
+            currentTileLayer = L.tileLayer(GOOGLE_LAYERS[type], {
+                maxZoom: 20,
+                attribution: '&copy; Google Maps | Leaflet.js'
+            }).addTo(map);
+
+            document.querySelectorAll('.layer-btn').forEach(btn => {
+                btn.classList.remove('bg-blue-600', 'text-white', 'shadow-sm');
+                btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+            });
+            const activeBtn = document.getElementById(`btn-layer-${type}`);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+                activeBtn.classList.add('bg-blue-600', 'text-white', 'shadow-sm');
+            }
+        }
+
+        function showTempPreviewPin(lat, lng) {
+            if (tempPreviewMarker) map.removeLayer(tempPreviewMarker);
+
+            const pulseIcon = L.divIcon({
+                className: 'custom-pulse-marker',
+                html: `
+                    <div class="relative flex items-center justify-center w-6 h-6">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-500 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-blue-600 border-2 border-white shadow"></span>
+                    </div>
+                `,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12]
+            });
+
+            tempPreviewMarker = L.marker([lat, lng], { icon: pulseIcon }).addTo(map);
+        }
+
+        // ==========================================
+        // 3. 座標解析、表單新增與編輯邏輯
+        // ==========================================
+        function parseCoordinates(inputStr) {
+            if (!inputStr || typeof inputStr !== 'string') {
+                return { valid: false, error: '請輸入座標數值。' };
+            }
+
+            let cleaned = inputStr.trim()
+                .replace(/，/g, ',')
+                .replace(/、/g, ',')
+                .replace(/[()（）\[\]]/g, '');
+
+            let parts = cleaned.includes(',') 
+                ? cleaned.split(',').map(s => s.trim()).filter(Boolean)
+                : cleaned.split(/\s+/).map(s => s.trim()).filter(Boolean);
+
+            if (parts.length !== 2) {
+                return { valid: false, error: '座標格式不正確，請輸入「緯度, 經度」（例如：25.033964, 121.564468）。' };
+            }
+
+            const lat = parseFloat(parts[0]);
+            const lng = parseFloat(parts[1]);
+
+            if (isNaN(lat) || isNaN(lng)) {
+                return { valid: false, error: '座標必須為有效的數字。' };
+            }
+
+            if (lat < -90 || lat > 90) {
+                return { valid: false, error: '緯度 (Latitude) 必須介於 -90 與 90 之間。' };
+            }
+
+            if (lng < -180 || lng > 180) {
+                return { valid: false, error: '經度 (Longitude) 必須介於 -180 與 180 之間。' };
+            }
+
+            return { valid: true, lat, lng };
+        }
+
+        function handleFormSubmit(event) {
+            event.preventDefault();
+            hideFeedback();
+
+            const editingId = document.getElementById('editing-place-id').value;
+            const nameInput = document.getElementById('place-name');
+            const coordInput = document.getElementById('place-coords');
+
+            const name = nameInput.value.trim();
+            if (!name) {
+                showFeedback('請輸入地標名稱！', 'error');
+                nameInput.focus();
+                return;
+            }
+
+            const parsed = parseCoordinates(coordInput.value);
+            if (!parsed.valid) {
+                showFeedback(parsed.error, 'error');
+                coordInput.focus();
+                return;
+            }
+
+            if (editingId) {
+                const idx = places.findIndex(p => p.id === editingId);
+                if (idx !== -1) {
+                    places[idx] = {
+                        ...places[idx],
+                        name: name,
+                        lat: parsed.lat,
+                        lng: parsed.lng,
+                        color: currentStyle.color,
+                        icon: currentStyle.icon,
+                        fontSize: currentStyle.fontSize
+                    };
+                    savePlacesToStorage();
+                    createLeafletMarker(places[idx]);
+                    renderPlacesList();
+                    map.flyTo([places[idx].lat, places[idx].lng], Math.max(map.getZoom(), 15), { duration: 0.9 });
+                    showFeedback(`已更新「${name}」的標示設定！`, 'success');
+                }
+                cancelEditMode();
+            } else {
+                const newPlace = {
+                    id: 'place-' + Date.now(),
+                    name: name,
+                    lat: parsed.lat,
+                    lng: parsed.lng,
+                    color: currentStyle.color,
+                    icon: currentStyle.icon,
+                    fontSize: currentStyle.fontSize,
+                    labelAngle: 90,   // 預設正下方，稍後自動檢測重疊並微調角度
+                    labelRadius: 34
+                };
+
+                places.unshift(newPlace);
+                savePlacesToStorage();
+                createLeafletMarker(newPlace);
+                renderPlacesList();
+
+                if (tempPreviewMarker) {
+                    map.removeLayer(tempPreviewMarker);
+                    tempPreviewMarker = null;
+                }
+
+                map.flyTo([parsed.lat, parsed.lng], Math.max(map.getZoom(), 15), { duration: 1.0 });
+                setTimeout(() => {
+                    autoResolveOverlaps(false);
+                    if (leafletMarkers[newPlace.id]) {
+                        leafletMarkers[newPlace.id].openPopup();
+                    }
+                }, 350);
+
+                nameInput.value = '';
+                coordInput.value = '';
+                showFeedback(`已成功標記「${name}」！可直接在標籤上拖曳調整環繞角度。`, 'success');
+            }
+        }
+
+        function startEditPlace(id) {
+            const place = places.find(p => p.id === id);
+            if (!place) return;
+
+            map.closePopup();
+            document.getElementById('editing-place-id').value = place.id;
+            document.getElementById('place-name').value = place.name;
+            document.getElementById('place-coords').value = `${place.lat.toFixed(6)}, ${place.lng.toFixed(6)}`;
+
+            selectColor(place.color || '#E11D48');
+            selectIcon(place.icon || 'pin');
+            selectFontSize(place.fontSize || 14);
+
+            document.getElementById('edit-mode-banner').classList.remove('hidden');
+            document.getElementById('submit-btn-text').textContent = '儲存修改';
+            document.getElementById('submit-btn').classList.replace('bg-blue-600', 'bg-amber-600');
+            document.getElementById('submit-btn').classList.replace('hover:bg-blue-700', 'hover:bg-amber-700');
+            document.getElementById('cancel-edit-btn').classList.remove('hidden');
+        }
+
+        function cancelEditMode() {
+            const editingId = document.getElementById('editing-place-id').value;
+            document.getElementById('editing-place-id').value = '';
+            document.getElementById('place-name').value = '';
+            document.getElementById('place-coords').value = '';
+
+            document.getElementById('edit-mode-banner').classList.add('hidden');
+            document.getElementById('submit-btn-text').textContent = '新增標記 / 定位';
+            document.getElementById('submit-btn').classList.replace('bg-amber-600', 'bg-blue-600');
+            document.getElementById('submit-btn').classList.replace('hover:bg-amber-700', 'hover:bg-blue-700');
+            document.getElementById('cancel-edit-btn').classList.add('hidden');
+
+            if (editingId) {
+                const origPlace = places.find(p => p.id === editingId);
+                if (origPlace) createLeafletMarker(origPlace);
+            }
+        }
+
+        // ==========================================
+        // 4. 360° 環繞圖標軌道計算、拖曳與自動防重疊排布
+        // ==========================================
+        // 計算標籤相對於圖標中心點 (19, 18) 的座標與邊緣錨點，讓標籤完美繞著圓周分布不遮擋圖標
+        function computeOrbitGeometry(angleDeg, radius) {
+            const rad = (angleDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+
+            // 圓周上的錨點座標 (相對於 38x46 容器中心 19, 18)
+            const anchorX = 19 + radius * cos;
+            const anchorY = 18 + radius * sin;
+
+            // 依據角度方向動態調整標籤的基準對齊點 (-50% ~ 0% 或 -100%)，確保任何角度都不會壓到圖標
+            // cos = 1 (正右方) -> translateX = 0%; cos = -1 (正左方) -> translateX = -100%; cos = 0 (正上下) -> translateX = -50%
+            const tx = -50 * (1 - cos);
+            const ty = -50 * (1 - sin);
+
+            // 導引線起點 (從圖標邊緣 r=17 出發) 與終點 (連到標籤錨點)
+            const lineStartX = 19 + 17 * cos;
+            const lineStartY = 18 + 17 * sin;
+
+            return { anchorX, anchorY, tx, ty, lineStartX, lineStartY };
+        }
+
+        // 建立自訂圖標 + 360度可拖曳環繞名稱標籤的 Leaflet 標記
+        function createLeafletMarker(place) {
+            if (leafletMarkers[place.id]) {
+                map.removeLayer(leafletMarkers[place.id]);
+            }
+
+            const color = place.color || '#E11D48';
+            const iconObj = ICON_PRESETS.find(i => i.id === place.icon) || ICON_PRESETS[0];
+            const fontSize = place.fontSize || 14;
+            const angle = place.labelAngle !== undefined ? place.labelAngle : 90;
+            const radius = place.labelRadius !== undefined ? place.labelRadius : 34;
+
+            const geo = computeOrbitGeometry(angle, radius);
+
+            const markerHtml = `
+                <div class="relative select-none" style="width: 38px; height: 46px;" data-marker-root="${place.id}">
+                    <!-- 拖曳標籤時顯示的 360° 環繞軌道輔助圓圈 -->
+                    <div class="orbit-ring hidden pointer-events-none absolute rounded-full border border-dashed border-slate-500/60"
+                         style="left: ${19 - radius}px; top: ${18 - radius}px; width: ${radius * 2}px; height: ${radius * 2}px;"></div>
+
+                    <!-- 連接圖標與名稱標籤的細緻導引虛線 -->
+                    <svg class="pointer-events-none absolute overflow-visible" style="left: 0; top: 0; width: 38px; height: 46px; z-index: 5;">
+                        <line class="orbit-line" x1="${geo.lineStartX.toFixed(1)}" y1="${geo.lineStartY.toFixed(1)}"
+                              x2="${geo.anchorX.toFixed(1)}" y2="${geo.anchorY.toFixed(1)}"
+                              stroke="${color}" stroke-width="1.5" stroke-dasharray="2.5,2.5" opacity="0.85" />
+                    </svg>
+
+                    <!-- 可拖曳移動座標的水滴圖標核心 -->
+                    <div class="marker-pin-core relative flex flex-col items-center z-10">
+                        <div class="w-9 h-9 rounded-full border-[2.5px] border-white shadow-lg flex items-center justify-center text-white"
+                             style="background-color: ${color};">
+                            <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24">${iconObj.svg}</svg>
+                        </div>
+                        <div class="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-t-[8px] -mt-0.5 drop-shadow"
+                             style="border-top-color: ${color};"></div>
+                    </div>
+                    
+                    <!-- 可直接按住拖曳繞著圖標 360° 旋轉的名稱標籤 (不顯示任何座標) -->
+                    <div class="orbit-label absolute whitespace-nowrap px-2.5 py-0.5 bg-white/95 backdrop-blur-sm rounded-lg shadow-md font-bold tracking-wide z-20"
+                         data-orbit-label="${place.id}"
+                         title="按住拖曳可繞著圖標調整標籤位置"
+                         style="left: ${geo.anchorX.toFixed(1)}px; top: ${geo.anchorY.toFixed(1)}px; transform: translate(${geo.tx.toFixed(1)}%, ${geo.ty.toFixed(1)}%); font-size: ${fontSize}px; color: #1e293b; border: 1.5px solid ${color};">
+                        ${escapeHTML(place.name)}
+                    </div>
+                </div>
+            `;
+
+            const customIcon = L.divIcon({
+                className: 'custom-div-marker',
+                html: markerHtml,
+                iconSize: [38, 46],
+                iconAnchor: [19, 44],
+                popupAnchor: [0, -44]
+            });
+
+            // 標記本體可拖曳移動座標
+            const marker = L.marker([place.lat, place.lng], {
+                icon: customIcon,
+                draggable: true,
+                autoPan: true
+            }).addTo(map);
+
+            // 綁定「標籤繞著圖標 360° 拖曳旋轉」互動事件
+            marker.on('add', function() {
+                bindOrbitDragToMarker(marker, place.id);
+            });
+            setTimeout(() => bindOrbitDragToMarker(marker, place.id), 0);
+
+            // 監聽圖標拖曳結束，自動更新該地標經緯度
+            marker.on('dragend', function(e) {
+                const newPos = e.target.getLatLng();
+                const targetPlace = places.find(p => p.id === place.id);
+                if (targetPlace) {
+                    targetPlace.lat = Number(newPos.lat.toFixed(6));
+                    targetPlace.lng = Number(newPos.lng.toFixed(6));
+                    savePlacesToStorage();
+                    renderPlacesList();
+
+                    if (document.getElementById('editing-place-id').value === place.id) {
+                        document.getElementById('place-coords').value = `${targetPlace.lat.toFixed(6)}, ${targetPlace.lng.toFixed(6)}`;
+                    }
+
+                    marker.setPopupContent(buildPopupHtml(targetPlace));
+                    showFeedback(`已將「${targetPlace.name}」移動至新位置！`, 'success');
+                }
+            });
+
+            marker.bindPopup(buildPopupHtml(place));
+            leafletMarkers[place.id] = marker;
+        }
+
+        // 綁定名稱標籤 360° 環繞拖曳旋轉與半徑微調
+        function bindOrbitDragToMarker(marker, placeId) {
+            const el = marker.getElement();
+            if (!el) return;
+            const root = el.querySelector(`[data-marker-root="${placeId}"]`);
+            const labelEl = el.querySelector(`[data-orbit-label="${placeId}"]`);
+            const ringEl = el.querySelector('.orbit-ring');
+            const lineEl = el.querySelector('.orbit-line');
+            if (!root || !labelEl || labelEl.dataset.bound === '1') return;
+            labelEl.dataset.bound = '1';
+
+            const onPointerDown = (startEvt) => {
+                // 僅處理左鍵或觸控，並阻止事件傳遞給 Leaflet Marker 避免整顆圖標被拖走
+                if (startEvt.type === 'mousedown' && startEvt.button !== 0) return;
+                startEvt.stopPropagation();
+                startEvt.preventDefault();
+
+                isOrbitDragging = true;
+                marker.dragging.disable();
+                map.dragging.disable();
+
+                labelEl.classList.add('is-orbiting');
+                if (ringEl) ringEl.classList.remove('hidden');
+
+                const onPointerMove = (moveEvt) => {
+                    const clientX = moveEvt.touches ? moveEvt.touches[0].clientX : moveEvt.clientX;
+                    const clientY = moveEvt.touches ? moveEvt.touches[0].clientY : moveEvt.clientY;
+
+                    // 計算滑鼠相對於圖標圓心 (19, 18) 的向量
+                    const rect = root.getBoundingClientRect();
+                    const centerX = rect.left + 19;
+                    const centerY = rect.top + 18;
+                    const dx = clientX - centerX;
+                    const dy = clientY - centerY;
+
+                    // 計算 0~360 旋轉角度
+                    let angleDeg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+                    if (angleDeg < 0) angleDeg += 360;
+
+                    // 允許半徑在 28px ~ 72px 之間自然微調，方便避開密集重疊
+                    const rawDist = Math.hypot(dx, dy);
+                    const radius = Math.round(Math.max(28, Math.min(72, rawDist * 0.72)));
+
+                    const geo = computeOrbitGeometry(angleDeg, radius);
+
+                    // 即時更新標籤位置、導引線與輔助軌道圓圈
+                    labelEl.style.left = `${geo.anchorX.toFixed(1)}px`;
+                    labelEl.style.top = `${geo.anchorY.toFixed(1)}px`;
+                    labelEl.style.transform = `translate(${geo.tx.toFixed(1)}%, ${geo.ty.toFixed(1)}%)`;
+
+                    if (lineEl) {
+                        lineEl.setAttribute('x1', geo.lineStartX.toFixed(1));
+                        lineEl.setAttribute('y1', geo.lineStartY.toFixed(1));
+                        lineEl.setAttribute('x2', geo.anchorX.toFixed(1));
+                        lineEl.setAttribute('y2', geo.anchorY.toFixed(1));
+                    }
+                    if (ringEl) {
+                        ringEl.style.left = `${19 - radius}px`;
+                        ringEl.style.top = `${18 - radius}px`;
+                        ringEl.style.width = `${radius * 2}px`;
+                        ringEl.style.height = `${radius * 2}px`;
+                    }
+
+                    const targetPlace = places.find(p => p.id === placeId);
+                    if (targetPlace) {
+                        targetPlace.labelAngle = angleDeg;
+                        targetPlace.labelRadius = radius;
+                    }
+                };
+
+                const onPointerUp = () => {
+                    window.removeEventListener('mousemove', onPointerMove);
+                    window.removeEventListener('mouseup', onPointerUp);
+                    window.removeEventListener('touchmove', onPointerMove);
+                    window.removeEventListener('touchend', onPointerUp);
+
+                    labelEl.classList.remove('is-orbiting');
+                    if (ringEl) ringEl.classList.add('hidden');
+
+                    marker.dragging.enable();
+                    map.dragging.enable();
+                    savePlacesToStorage();
+
+                    setTimeout(() => {
+                        isOrbitDragging = false;
+                    }, 80);
+                };
+
+                window.addEventListener('mousemove', onPointerMove);
+                window.addEventListener('mouseup', onPointerUp);
+                window.addEventListener('touchmove', onPointerMove, { passive: false });
+                window.addEventListener('touchend', onPointerUp);
+            };
+
+            labelEl.addEventListener('mousedown', onPointerDown);
+            labelEl.addEventListener('touchstart', onPointerDown, { passive: false });
+        }
+
+        // 智慧防重疊演算法：偵測螢幕像素空間中互相覆蓋的標籤，自動繞著圖標旋轉至最佳空位
+        function autoResolveOverlaps(showToast = true) {
+            if (places.length <= 1) {
+                if (showToast) showFeedback('目前地標數量無重疊問題。', 'info');
+                return;
+            }
+
+            // 候選角度與半徑組合（涵蓋 12 方位與兩層半徑軌道）
+            const candidateSlots = [
+                { angle: 90, radius: 34 },   // 正下
+                { angle: 270, radius: 36 },  // 正上
+                { angle: 0, radius: 34 },    // 正右
+                { angle: 180, radius: 34 },  // 正左
+                { angle: 45, radius: 36 },   // 右下
+                { angle: 315, radius: 36 },  // 右上
+                { angle: 135, radius: 36 },  // 左下
+                { angle: 225, radius: 36 },  // 左上
+                { angle: 25, radius: 48 },   // 外圈右偏上
+                { angle: 155, radius: 48 },  // 外圈左偏下
+                { angle: 205, radius: 48 },  // 外圈左偏上
+                { angle: 335, radius: 48 }   // 外圈右偏上
+            ];
+
+            const placedBoxes = []; // 儲存已佔用的螢幕像素矩形 (含圖標本體與已排定標籤)
+            let adjustedCount = 0;
+
+            // 先將所有圖標本體加入避讓區域，避免標籤壓住其他人的圖標
+            const pinBoxes = places.map(p => {
+                const pt = map.latLngToContainerPoint([p.lat, p.lng]);
+                return {
+                    id: p.id,
+                    left: pt.x - 18,
+                    right: pt.x + 18,
+                    top: pt.y - 42,
+                    bottom: pt.y + 4
+                };
+            });
+
+            places.forEach(place => {
+                const pt = map.latLngToContainerPoint([place.lat, place.lng]);
+                const el = leafletMarkers[place.id]?.getElement();
+                const labelEl = el?.querySelector(`[data-orbit-label="${place.id}"]`);
+
+                // 取得實際渲染寬高（若尚未取得則以字數估算）
+                const w = labelEl ? labelEl.offsetWidth : (place.name.length * (place.fontSize || 14) * 1.05 + 22);
+                const h = labelEl ? labelEl.offsetHeight : ((place.fontSize || 14) * 1.4 + 6);
+
+                // 計算給定角度與半徑下的螢幕像素 Bounding Box
+                const calcScreenBox = (ang, rad) => {
+                    const geo = computeOrbitGeometry(ang, rad);
+                    // 圖標左上角在容器座標為 (pt.x - 19, pt.y - 44)
+                    const ax = (pt.x - 19) + geo.anchorX;
+                    const ay = (pt.y - 44) + geo.anchorY;
+                    const left = ax + (geo.tx / 100) * w;
+                    const top = ay + (geo.ty / 100) * h;
+                    return {
+                        left: left - 4,
+                        right: left + w + 4,
+                        top: top - 3,
+                        bottom: top + h + 3
+                    };
+                };
+
+                const calcOverlapArea = (box) => {
+                    let area = 0;
+                    for (const other of placedBoxes) {
+                        const ox = Math.max(0, Math.min(box.right, other.right) - Math.max(box.left, other.left));
+                        const oy = Math.max(0, Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top));
+                        area += ox * oy;
+                    }
+                    for (const pin of pinBoxes) {
+                        if (pin.id === place.id) continue;
+                        const ox = Math.max(0, Math.min(box.right, pin.right) - Math.max(box.left, pin.left));
+                        const oy = Math.max(0, Math.min(box.bottom, pin.bottom) - Math.max(box.top, pin.top));
+                        area += ox * oy * 1.5;
+                    }
+                    return area;
+                };
+
+                // 先測試目前角度是否已無重疊
+                const curAngle = place.labelAngle !== undefined ? place.labelAngle : 90;
+                const curRadius = place.labelRadius !== undefined ? place.labelRadius : 34;
+                const curBox = calcScreenBox(curAngle, curRadius);
+
+                if (calcOverlapArea(curBox) === 0) {
+                    placedBoxes.push(curBox);
+                    return;
+                }
+
+                // 若發生重疊，從候選軌道中挑選重疊面積最小的位置
+                let bestSlot = candidateSlots[0];
+                let minArea = Infinity;
+                let bestBox = curBox;
+
+                for (const slot of candidateSlots) {
+                    const testBox = calcScreenBox(slot.angle, slot.radius);
+                    const area = calcOverlapArea(testBox);
+                    if (area < minArea) {
+                        minArea = area;
+                        bestSlot = slot;
+                        bestBox = testBox;
+                    }
+                    if (area === 0) break;
+                }
+
+                place.labelAngle = bestSlot.angle;
+                place.labelRadius = bestSlot.radius;
+                placedBoxes.push(bestBox);
+                createLeafletMarker(place);
+                adjustedCount++;
+            });
+
+            if (adjustedCount > 0) {
+                savePlacesToStorage();
+                if (showToast) {
+                    showFeedback(`已自動調整 ${adjustedCount} 個重疊標籤的環繞角度，避免資訊互相覆蓋！`, 'success');
+                }
+            } else if (showToast) {
+                showFeedback('目前所有名稱標籤皆已清楚錯開，無重疊現象！', 'info');
+            }
+        }
+
+        // 建立純淨的彈出視窗內容（不顯示座標數字）
+        function buildPopupHtml(place) {
+            const color = place.color || '#E11D48';
+            return `
+                <div class="min-w-[175px]" style="font-family: 'Microsoft JhengHei', '微軟正黑體', sans-serif;">
+                    <div class="flex items-center gap-2 mb-2.5">
+                        <span class="w-3 h-3 rounded-full shrink-0" style="background-color: ${color};"></span>
+                        <h3 class="font-bold text-slate-800 text-sm leading-snug">${escapeHTML(place.name)}</h3>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mb-2.5">直接拖曳圖標可移動位置；拖曳標籤可繞圈調整</p>
+                    <div class="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                        <button onclick="startEditPlace('${place.id}')" class="flex-1 py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-md text-xs font-bold transition flex items-center justify-center gap-1">
+                            <i class="ph-bold ph-pencil-simple"></i> 編輯
+                        </button>
+                        <button onclick="deletePlace('${place.id}')" class="flex-1 py-1 px-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-md text-xs font-bold transition flex items-center justify-center gap-1">
+                            <i class="ph-bold ph-trash"></i> 移除
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==========================================
+        // 5. 地標清單管理、LocalStorage 與匯入/匯出
+        // ==========================================
+        function loadPlacesFromStorage() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        places = parsed;
+                        return;
+                    }
+                }
+            } catch (err) {
+                console.warn('讀取 LocalStorage 失敗，載入預設範例：', err);
+            }
+            places = JSON.parse(JSON.stringify(DEFAULT_PLACES));
+            savePlacesToStorage();
+        }
+
+        function savePlacesToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(places));
+            } catch (err) {
+                console.error('儲存至 LocalStorage 失敗：', err);
+            }
+        }
+
+        function renderAllMarkers() {
+            Object.values(leafletMarkers).forEach(m => map.removeLayer(m));
+            leafletMarkers = {};
+            places.forEach(place => createLeafletMarker(place));
+        }
+
+        function renderPlacesList() {
+            const listContainer = document.getElementById('marker-list');
+            const countBadge = document.getElementById('marker-count');
+            countBadge.textContent = places.length;
+
+            if (places.length === 0) {
+                listContainer.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                        <i class="ph ph-map-pin-line text-4xl mb-2 text-slate-300"></i>
+                        <p class="text-sm font-bold text-slate-500">尚未新增任何地標</p>
+                        <p class="text-xs mt-1">請在上方輸入名稱與座標，或直接點擊地圖新增</p>
+                    </div>
+                `;
+                return;
+            }
+
+            listContainer.innerHTML = places.map(place => {
+                const color = place.color || '#E11D48';
+                const iconObj = ICON_PRESETS.find(i => i.id === place.icon) || ICON_PRESETS[0];
+                const fontSize = place.fontSize || 14;
+
+                return `
+                <div class="group bg-white hover:bg-blue-50/50 border border-slate-200/90 hover:border-blue-300 rounded-xl p-2.5 transition shadow-xs flex items-center justify-between gap-2.5">
+                    <div onclick="flyToPlace('${place.id}')" class="flex-1 min-w-0 cursor-pointer flex items-center gap-2.5">
+                        <div class="w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0 shadow-sm"
+                             style="background-color: ${color};">
+                            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">${iconObj.svg}</svg>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <h3 class="text-sm font-bold text-slate-800 truncate group-hover:text-blue-700 transition">
+                                    ${escapeHTML(place.name)}
+                                </h3>
+                                <span class="text-[10px] px-1.5 py-0.2 bg-slate-100 text-slate-500 rounded font-medium shrink-0">
+                                    ${fontSize}px
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-slate-400 truncate mt-0.5">
+                                ${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button onclick="startEditPlace('${place.id}')" title="編輯樣式與名稱" class="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition">
+                            <i class="ph-bold ph-pencil-simple text-base"></i>
+                        </button>
+                        <button onclick="flyToPlace('${place.id}')" title="定位至此地標" class="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-100/60 rounded-lg transition">
+                            <i class="ph-bold ph-navigation-arrow text-base"></i>
+                        </button>
+                        <button onclick="deletePlace('${place.id}')" title="刪除此地標" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition">
+                            <i class="ph-bold ph-trash text-base"></i>
+                        </button>
+                    </div>
+                </div>
+            `}).join('');
+        }
+
+        function flyToPlace(id) {
+            const place = places.find(p => p.id === id);
+            if (!place) return;
+
+            map.flyTo([place.lat, place.lng], 16, { duration: 0.9 });
+            const marker = leafletMarkers[id];
+            if (marker) {
+                setTimeout(() => marker.openPopup(), 300);
+            }
+        }
+
+        function deletePlace(id) {
+            if (document.getElementById('editing-place-id').value === id) {
+                cancelEditMode();
+            }
+
+            places = places.filter(p => p.id !== id);
+            savePlacesToStorage();
+
+            if (leafletMarkers[id]) {
+                map.removeLayer(leafletMarkers[id]);
+                delete leafletMarkers[id];
+            }
+
+            renderPlacesList();
+            showFeedback('已移除該地標。', 'info');
+        }
+
+        function confirmClearAll() {
+            if (places.length === 0) return;
+            document.getElementById('clear-confirm-bar').classList.remove('hidden');
+        }
+
+        function cancelClearAll() {
+            document.getElementById('clear-confirm-bar').classList.add('hidden');
+        }
+
+        function executeClearAll() {
+            cancelEditMode();
+            places = [];
+            savePlacesToStorage();
+            renderAllMarkers();
+            renderPlacesList();
+            cancelClearAll();
+            showFeedback('已清空所有地標清單。', 'info');
+        }
+
+        function resetToDefaults() {
+            cancelEditMode();
+            places = JSON.parse(JSON.stringify(DEFAULT_PLACES));
+            savePlacesToStorage();
+            renderAllMarkers();
+            renderPlacesList();
+            cancelClearAll();
+            if (places.length > 0) {
+                flyToPlace(places[0].id);
+            }
+            showFeedback('已還原預設範例地標。', 'success');
+        }
+
+        // 匯出資料 (包含環繞角度與半徑設定)
+        function exportData(format) {
+            if (places.length === 0) {
+                showFeedback('目前沒有可匯出的地標資料！', 'error');
+                return;
+            }
+
+            let content = '';
+            let mimeType = '';
+            let filename = `地圖標記清單_${new Date().toISOString().slice(0, 10)}`;
+
+            if (format === 'json') {
+                const exportObj = places.map(({ name, lat, lng, color, icon, fontSize, labelAngle, labelRadius }) => ({
+                    name,
+                    lat,
+                    lng,
+                    color,
+                    icon,
+                    fontSize,
+                    labelAngle: labelAngle !== undefined ? labelAngle : 90,
+                    labelRadius: labelRadius !== undefined ? labelRadius : 34
+                }));
+                content = JSON.stringify(exportObj, null, 2);
+                mimeType = 'application/json;charset=utf-8;';
+                filename += '.json';
+            } else if (format === 'csv') {
+                const header = '\uFEFF名稱,緯度,經度,標示顏色,圖示,字號,標籤角度,標籤半徑\n';
+                const rows = places.map(p => [
+                    `"${p.name.replace(/"/g, '""')}"`,
+                    p.lat,
+                    p.lng,
+                    p.color || '#E11D48',
+                    p.icon || 'pin',
+                    p.fontSize || 14,
+                    p.labelAngle !== undefined ? p.labelAngle : 90,
+                    p.labelRadius !== undefined ? p.labelRadius : 34
+                ].join(',')).join('\n');
+                content = header + rows;
+                mimeType = 'text/csv;charset=utf-8;';
+                filename += '.csv';
+            }
+
+            const blob = new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+
+            showFeedback(`已成功匯出 ${format.toUpperCase()} 座標清單！`, 'success');
+        }
+
+        // 支援匯入 JSON 與 CSV 檔案
+        function importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const text = e.target.result;
+                    let importedItems = [];
+
+                    if (file.name.toLowerCase().endsWith('.json')) {
+                        const raw = JSON.parse(text);
+                        if (!Array.isArray(raw)) throw new Error('JSON 格式必須為陣列');
+                        importedItems = raw;
+                    } else if (file.name.toLowerCase().endsWith('.csv')) {
+                        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+                        if (lines.length < 2) throw new Error('CSV 內容為空');
+                        for (let i = 1; i < lines.length; i++) {
+                            const cols = parseCSVLine(lines[i]);
+                            if (cols.length >= 3) {
+                                importedItems.push({
+                                    name: cols[0],
+                                    lat: parseFloat(cols[1]),
+                                    lng: parseFloat(cols[2]),
+                                    color: cols[3] || '#E11D48',
+                                    icon: cols[4] || 'pin',
+                                    fontSize: cols[5] ? Number(cols[5]) : 14,
+                                    labelAngle: cols[6] !== undefined && cols[6] !== '' ? Number(cols[6]) : 90,
+                                    labelRadius: cols[7] !== undefined && cols[7] !== '' ? Number(cols[7]) : 34
+                                });
+                            }
+                        }
+                    } else {
+                        throw new Error('僅支援 .json 或 .csv 檔案');
+                    }
+
+                    const validPlaces = importedItems
+                        .filter(item => item.name && !isNaN(Number(item.lat)) && !isNaN(Number(item.lng)))
+                        .map((item, idx) => ({
+                            id: 'place-' + Date.now() + '-' + idx,
+                            name: String(item.name).trim(),
+                            lat: Number(item.lat),
+                            lng: Number(item.lng),
+                            color: item.color || '#E11D48',
+                            icon: item.icon || 'pin',
+                            fontSize: item.fontSize ? Number(item.fontSize) : 14,
+                            labelAngle: item.labelAngle !== undefined ? Number(item.labelAngle) : 90,
+                            labelRadius: item.labelRadius !== undefined ? Number(item.labelRadius) : 34
+                        }));
+
+                    if (validPlaces.length === 0) {
+                        showFeedback('匯入失敗：找不到有效的地標資料', 'error');
+                        return;
+                    }
+
+                    places = [...validPlaces, ...places];
+                    savePlacesToStorage();
+                    renderAllMarkers();
+                    renderPlacesList();
+                    flyToPlace(validPlaces[0].id);
+                    setTimeout(() => autoResolveOverlaps(false), 400);
+                    showFeedback(`成功匯入 ${validPlaces.length} 筆地標資料！`, 'success');
+                } catch (err) {
+                    console.error(err);
+                    showFeedback(`匯入失敗：${err.message}`, 'error');
+                } finally {
+                    event.target.value = '';
+                }
+            };
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        function parseCSVLine(line) {
+            const result = [];
+            let current = '';
+            let inQuotes = false;
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    if (inQuotes && line[i + 1] === '"') {
+                        current += '"';
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (ch === ',' && !inQuotes) {
+                    result.push(current.trim());
+                    current = '';
+                } else {
+                    current += ch;
+                }
+            }
+            result.push(current.trim());
+            return result;
+        }
+
+        // ==========================================
+        // 6. 輔助 UI 功能
+        // ==========================================
+        function clearCoordInput() {
+            document.getElementById('place-coords').value = '';
+            document.getElementById('place-coords').focus();
+            if (tempPreviewMarker) {
+                map.removeLayer(tempPreviewMarker);
+                tempPreviewMarker = null;
+            }
+        }
+
+        let feedbackTimeout;
+        function showFeedback(message, type = 'info') {
+            const box = document.getElementById('feedback-msg');
+            box.classList.remove('hidden', 'bg-rose-50', 'text-rose-700', 'border-rose-200', 'bg-emerald-50', 'text-emerald-700', 'border-emerald-200', 'bg-blue-50', 'text-blue-700', 'border-blue-200', 'border');
+
+            let iconHtml = '';
+            if (type === 'error') {
+                box.classList.add('bg-rose-50', 'text-rose-700', 'border', 'border-rose-200');
+                iconHtml = '<i class="ph-fill ph-warning-circle text-base shrink-0"></i>';
+            } else if (type === 'success') {
+                box.classList.add('bg-emerald-50', 'text-emerald-700', 'border', 'border-emerald-200');
+                iconHtml = '<i class="ph-fill ph-check-circle text-base shrink-0"></i>';
+            } else {
+                box.classList.add('bg-blue-50', 'text-blue-700', 'border', 'border-blue-200');
+                iconHtml = '<i class="ph-fill ph-info text-base shrink-0"></i>';
+            }
+
+            box.innerHTML = `${iconHtml}<span>${escapeHTML(message)}</span>`;
+            clearTimeout(feedbackTimeout);
+            feedbackTimeout = setTimeout(() => {
+                hideFeedback();
+            }, 4000);
+        }
+
+        function hideFeedback() {
+            document.getElementById('feedback-msg').classList.add('hidden');
+        }
+
+        function escapeHTML(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+    </script>
+</body>
+</html>
